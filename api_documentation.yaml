@@ -1,0 +1,3393 @@
+openapi: 3.0.3
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  FreelanceHub  —  Unified API Documentation  v1.0.0
+#  Single-source-of-truth spec for client & freelancer workflows.
+# ═══════════════════════════════════════════════════════════════════════════
+
+info:
+  title: UpWork API
+  version: 1.0.0
+  description: |
+    # FreelanceHub REST API
+
+    Unified API documentation for **UpWork** — a freelance
+    marketplace that connects clients with skilled freelancers.
+
+    ---
+
+    ## Modules Covered
+
+    | # | Module | Role | Primary Tag |
+    |---|--------|------|-------------|
+    | 1 | **Client Create Job Post** | Client | Jobs |
+    | 2 | **Client Send Invitation** | Client | Invitations |
+    | 3 | **Client Send Offer** | Client | Offers |
+    | 4 | **Client Review Proposal** | Client | Proposals |
+    | 5 | **Freelancer Job Finding & Application** | Freelancer | Jobs |
+    | 6 | **Freelancer Gets Invited** | Freelancer | Invitations |
+    | 7 | **Freelancer Gets Offer** | Freelancer | Offers |
+
+    ---
+
+    ## Authentication
+
+    All protected endpoints require a Bearer JWT token obtained from `POST /auth/login`.
+
+    ```
+    Authorization: Bearer <access_token>
+    ```
+
+    ---
+
+    ## Resource Lifecycles
+
+    **Job**
+    ```
+    draft ──► active ──► closed
+    ```
+
+    **Offer**
+    ```
+    draft ──► sent ──► accepted ──► [Contract]
+                  └──► declined
+                  └──► edit_requested ──► (client updates) ──► sent
+    ```
+
+    **Proposal**
+    ```
+    pending ──► shortlisted ──► hired
+          └──► declined
+    ```
+
+    **Invitation**
+    ```
+    sent ──► accepted ──► [Proposal submitted + Chat opened]
+        └──► declined
+    ```
+
+    ---
+
+    ## Status-Action Pattern
+
+    Rather than separate verb endpoints, all status transitions use:
+    ```
+    PATCH /{resource}/{id}/status   { "status": "<new_status>", "reason": "..." }
+    ```
+
+    ---
+
+    ## Common HTTP Codes
+
+    | Code | Meaning |
+    |------|---------|
+    | `200` | OK |
+    | `201` | Created |
+    | `204` | No Content |
+    | `400` | Bad Request |
+    | `401` | Unauthorized — missing or invalid JWT |
+    | `403` | Forbidden — authenticated but not permitted |
+    | `404` | Not Found |
+    | `409` | Conflict — duplicate resource |
+    | `422` | Unprocessable Entity — validation failure |
+
+  contact:
+    name: FreelanceHub Engineering
+    email: api@freelancehub.io
+    url: https://developer.freelancehub.io
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  externalDocs:
+    description: Full developer documentation
+    url: https://docs.freelancehub.io
+
+servers:
+  - url: https://api.freelancehub.io/v1
+    description: Production
+  - url: https://staging-api.freelancehub.io/v1
+    description: Staging
+  - url: http://localhost:3000/v1
+    description: Local Development
+
+# ─────────────────────────────────────────────────────────────────────────
+#  GLOBAL SECURITY  (overridden to [] on public endpoints)
+# ─────────────────────────────────────────────────────────────────────────
+security:
+  - BearerAuth: []
+
+# ─────────────────────────────────────────────────────────────────────────
+#  TAGS
+# ─────────────────────────────────────────────────────────────────────────
+tags:
+  - name: Auth
+    description: >
+      Registration, login, token refresh and logout.
+      All other endpoints require a JWT from `POST /auth/login`.
+
+  - name: Jobs
+    description: |
+      **Modules 1 & 5 — Create Job Post / Freelancer Job Finding & Application**
+
+      *Client side:* Create a job via AI or manual entry; choose visibility
+      (regular or featured); save as draft or publish immediately.
+
+      *Freelancer side:* Browse the personalised newsfeed, filter by type/rate/
+      skills, view job details, save jobs, and submit proposals (with cover letter,
+      bid, and optional attachments). Proposals can be edited or withdrawn at any time.
+
+  - name: Proposals
+    description: |
+      **Module 4 — Client Review Proposal**
+
+      Client views received proposals for a job and acts on each:
+      - **shortlist** — save for later
+      - **declined** — reject the proposal
+      - **message** — open a chat thread
+      - **meet** — schedule a video/audio call
+      - **hired** — proceed to make an offer
+
+      All status changes use `PATCH /proposals/{proposalId}/status`.
+
+  - name: Invitations
+    description: |
+      **Modules 2 & 6 — Client Send Invitation / Freelancer Gets Invited**
+
+      *Client side:* Search freelancers from a job's "Find Candidates" view or
+      directly from a freelancer's profile, write a message, and send an
+      interview invitation.
+
+      *Freelancer side:* Receive invitation notifications; accept (which
+      simultaneously submits a proposal and opens a messaging inbox) or decline.
+
+  - name: Offers
+    description: |
+      **Modules 3 & 7 — Client Send Offer / Freelancer Gets Offer**
+
+      *Client side:* Create an offer from a proposal (Hire button) or from a
+      freelancer's profile. Choose Hourly (rate + weekly limit) or Fixed-Price
+      (milestones). Review cost breakdown, agree to ToS, and send.  An offer
+      can be updated or withdrawn before acceptance.
+
+      *Freelancer side:* View offer details; accept (contract starts), decline,
+      or request an edit to negotiate terms. Can message the client about the offer.
+
+  - name: Messages
+    description: |
+      Conversations implied by Modules 2, 4, 6, and 7.
+      Automatically created when a client messages a proposal, or when a
+      freelancer accepts an invitation. Supports text messages, file attachments,
+      and meeting scheduling.
+
+  - name: Contracts
+    description: >
+      Active and historical contracts created after an offer is accepted (Modules 3 & 7).
+      Supports hourly work-diary and fixed-price milestone submission.
+
+  - name: Freelancers
+    description: >
+      Freelancer profile discovery used by clients (Module 2).
+      Search, filter, view full profiles, and bookmark candidates.
+
+  - name: Clients
+    description: >
+      Client profile and dashboard statistics (active jobs, total spend, active contracts).
+
+  - name: Finances
+    description: >
+      Freelancer earnings overview, transaction history, and withdrawals (post-contract).
+
+  - name: Reference
+    description: >
+      Static reference data — job categories and skill autocomplete suggestions
+      used in the job-creation form (Module 1) and job search (Module 5).
+
+# ─────────────────────────────────────────────────────────────────────────
+#  PATHS
+# ─────────────────────────────────────────────────────────────────────────
+paths:
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  AUTH
+  # ════════════════════════════════════════════════════════════════════════
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user account
+      operationId: registerUser
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: jane.doe@example.com
+              password: "S3cur3P@ss!"
+              firstName: Jane
+              lastName: Doe
+              role: client
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and receive a JWT
+      operationId: loginUser
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: jane.doe@example.com
+              password: "S3cur3P@ss!"
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Invalidate the current session token
+      operationId: logoutUser
+      responses:
+        '204':
+          description: Logged out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Exchange a refresh token for a new access token
+      operationId: refreshToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: New access token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  JOBS   (Modules 1 & 5)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /jobs:
+    get:
+      tags: [Jobs]
+      summary: Browse / list job posts
+      operationId: listJobs
+      description: |
+        **Module 5 — Freelancer newsfeed.**
+        Returns a personalised feed of jobs matching the freelancer's skills.
+        Also used by clients to list their own job posts (filter by `clientId`).
+      parameters:
+        - name: clientId
+          in: query
+          description: Filter to a specific client's jobs (clients only)
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Filter by job status
+          schema:
+            type: string
+            enum: [draft, active, closed, paused]
+        - name: jobType
+          in: query
+          description: Filter by payment type
+          schema:
+            type: string
+            enum: [hourly, fixed, all]
+            default: all
+        - name: experienceLevel
+          in: query
+          schema:
+            type: string
+            enum: [entry, intermediate, expert]
+        - name: search
+          in: query
+          description: Full-text keyword search
+          schema:
+            type: string
+          example: "React e-commerce"
+        - name: skills
+          in: query
+          description: Comma-separated required skills
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: false
+        - name: hourlyRateMin
+          in: query
+          schema:
+            type: number
+            format: float
+        - name: hourlyRateMax
+          in: query
+          schema:
+            type: number
+            format: float
+        - name: projectDuration
+          in: query
+          schema:
+            type: string
+            enum: [lt_1_month, 1_to_3_months, 3_to_6_months, gt_6_months]
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated list of job posts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Jobs]
+      summary: Create a new job post
+      operationId: createJobPost
+      description: |
+        **Module 1 — Client Create Job Post.**
+
+        Creates a job post in `draft` status.
+
+        **Creation modes** (set via `creationMethod`):
+        - `ai` — client provides a short description; server pre-fills all fields
+          via AI. See *example: aiCreation*.
+        - `manual` — client fills in every field themselves.
+
+        **Visibility** (set via `visibility`):
+        - `regular` — standard listing
+        - `featured` — boosted listing (additional platform fee applied on publish)
+
+        After creation, edit partial data with `PATCH /jobs/{jobId}`,
+        then publish with `PATCH /jobs/{jobId}/status`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobCreateRequest'
+            examples:
+              manualFixed:
+                summary: Manual — Fixed-price job
+                value:
+                  creationMethod: manual
+                  visibility: regular
+                  title: "Build a responsive e-commerce website"
+                  category: "Web Development"
+                  description: "We need a React developer to build a fully responsive e-commerce platform with Stripe integration."
+                  skills: ["React", "Node.js", "TypeScript", "MongoDB"]
+                  experienceLevel: intermediate
+                  projectScope: medium
+                  budgetType: fixed
+                  budgetMin: 3000
+                  budgetMax: 5000
+                  duration: "1-3 months"
+              manualHourly:
+                summary: Manual — Hourly job, featured
+                value:
+                  creationMethod: manual
+                  visibility: featured
+                  title: "Senior React Developer for SaaS Dashboard"
+                  category: "Web Development"
+                  description: "Looking for an expert to build an analytics dashboard with real-time data."
+                  skills: ["React", "TypeScript", "AWS", "Docker"]
+                  experienceLevel: expert
+                  projectScope: large
+                  budgetType: hourly
+                  hourlyRateMin: 50
+                  hourlyRateMax: 80
+                  duration: "3-6 months"
+              aiCreation:
+                summary: AI-assisted creation
+                value:
+                  creationMethod: ai
+                  visibility: regular
+                  aiPrompt: "I need a mobile app for food delivery with real-time GPS tracking and Stripe payments."
+      responses:
+        '201':
+          description: Job created as draft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /jobs/{jobId}:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+
+    get:
+      tags: [Jobs]
+      summary: Get a single job post
+      operationId: getJobById
+      description: Returns full job details. Freelancers see client profile info and activity stats.
+      responses:
+        '200':
+          description: Job details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Jobs]
+      summary: Update job post fields (per-step partial save)
+      operationId: updateJobPost
+      description: |
+        Partially updates a job still in `draft` status.
+        Called after each form step:
+
+        - **Step 1** — title, category, description
+        - **Step 2** — skills, experienceLevel, projectScope
+        - **Step 3** — budgetType, rate/price, duration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobUpdateRequest'
+            examples:
+              step1:
+                summary: Step 1 — Job Details
+                value:
+                  title: "Senior React Developer for SaaS Dashboard"
+                  category: "Web Development"
+                  description: "Building a modern analytics dashboard with real-time visualisation and RBAC."
+              step2:
+                summary: Step 2 — Skills & Experience
+                value:
+                  skills: ["React", "TypeScript", "AWS", "Docker"]
+                  experienceLevel: expert
+                  projectScope: large
+              step3:
+                summary: Step 3 — Budget & Timeline
+                value:
+                  budgetType: hourly
+                  hourlyRateMin: 60
+                  hourlyRateMax: 90
+                  duration: "3-6 months"
+      responses:
+        '200':
+          description: Updated job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Job is already published — editing restricted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+    delete:
+      tags: [Jobs]
+      summary: Delete a draft job post
+      operationId: deleteJobPost
+      responses:
+        '204':
+          description: Job deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /jobs/{jobId}/status:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    patch:
+      tags: [Jobs]
+      summary: Change job status (publish / close / pause)
+      operationId: updateJobStatus
+      description: |
+        **Module 1 — Publication step.**
+
+        Drives publishing, saving as draft, and lifecycle transitions:
+
+        | Transition | `status` value | Notes |
+        |---|---|---|
+        | Publish (regular) | `active` | `draft → active` |
+        | Close | `closed` | `active → closed` |
+        | Pause | `paused` | `active → paused` |
+
+        For **featured** posting, include `"featured": true` alongside `"status": "active"`;
+        a platform fee is charged to the stored billing method.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobStatusRequest'
+            examples:
+              publishRegular:
+                summary: Publish as regular
+                value:
+                  status: active
+                  featured: false
+              publishFeatured:
+                summary: Publish as featured
+                value:
+                  status: active
+                  featured: true
+                  billingMethodId: "bill_method_001"
+              saveDraft:
+                summary: Save as draft
+                value:
+                  status: draft
+              closeJob:
+                summary: Close the job
+                value:
+                  status: closed
+      responses:
+        '200':
+          description: Job status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Payment required for featured posting
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /jobs/{jobId}/save:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [Jobs]
+      summary: Save a job to the freelancer's saved list
+      operationId: saveJob
+      description: Module 5 — Freelancers can bookmark jobs for later.
+      responses:
+        '200':
+          description: Job saved
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Jobs]
+      summary: Remove a job from saved list
+      operationId: unsaveJob
+      responses:
+        '204':
+          description: Job removed from saved list
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /jobs/saved:
+    get:
+      tags: [Jobs]
+      summary: List the freelancer's saved jobs
+      operationId: listSavedJobs
+      responses:
+        '200':
+          description: List of saved jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  PROPOSALS   (Modules 4 & 5)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /jobs/{jobId}/proposals:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+
+    get:
+      tags: [Proposals]
+      summary: List proposals for a job
+      operationId: listProposals
+      description: |
+        **Module 4 — Client reviews received proposals.**
+        Returns all proposals for the job. Client-only access.
+        Supports filtering and sorting to help screen candidates.
+      parameters:
+        - name: filter
+          in: query
+          description: Filter by proposal status
+          schema:
+            type: string
+            enum: [all, shortlisted, archived, active]
+            default: all
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [best_match, newest, rate_low_high, rate_high_low]
+            default: best_match
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated list of proposals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Proposals]
+      summary: Submit a proposal for a job
+      operationId: submitProposal
+      description: |
+        **Module 5 — Freelancer applies to a job.**
+
+        Submitting costs **Connects** (varies per job). Returns `402` if balance
+        is insufficient. Only one proposal per freelancer per job — returns `409`
+        if one already exists.
+
+        Include cover letter, bid rate (hourly or milestone), optional answers
+        to the client's screening questions, and optional attachments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposalRequest'
+            examples:
+              hourly:
+                summary: Hourly-rate proposal
+                value:
+                  paymentType: hourly
+                  hourlyRate: 45.00
+                  coverLetter: "I'm an experienced full-stack developer with 7 years of React expertise. I've built multiple e-commerce platforms and can deliver this ahead of schedule."
+                  duration: 1_to_3_months
+                  additionalAnswers:
+                    - questionId: q_001
+                      answer: "5+ years of Stripe integration experience."
+              milestone:
+                summary: Milestone-based proposal
+                value:
+                  paymentType: milestone
+                  milestones:
+                    - description: "UI Design & Prototype"
+                      amount: 800.00
+                      dueDate: "2026-03-20"
+                    - description: "Core Development"
+                      amount: 2200.00
+                      dueDate: "2026-04-30"
+                  coverLetter: "Experienced developer ready to deliver this in two clear milestones."
+                  duration: 1_to_3_months
+      responses:
+        '201':
+          description: Proposal submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Insufficient Connects balance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: INSUFFICIENT_CONNECTS
+                message: "You need 6 Connects to apply. Your balance is 2."
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: A proposal has already been submitted for this job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /proposals/{proposalId}:
+    parameters:
+      - $ref: '#/components/parameters/ProposalId'
+
+    get:
+      tags: [Proposals]
+      summary: Get a single proposal in detail
+      operationId: getProposalById
+      description: Returns full proposal details including freelancer summary, cover letter, bid, and qualifications.
+      responses:
+        '200':
+          description: Proposal details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Proposals]
+      summary: Edit a submitted proposal (freelancer, before acceptance)
+      operationId: editProposal
+      description: Module 5 — Freelancer may update bid or cover letter before the client accepts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposalRequest'
+      responses:
+        '200':
+          description: Proposal updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /proposals/{proposalId}/status:
+    parameters:
+      - $ref: '#/components/parameters/ProposalId'
+    patch:
+      tags: [Proposals]
+      summary: Update proposal status (client actions or freelancer withdrawal)
+      operationId: updateProposalStatus
+      description: |
+        **Module 4 — Client actions on a proposal:**
+
+        | Action | `status` value | Who | Notes |
+        |---|---|---|---|
+        | Shortlist | `shortlisted` | Client | Save for later |
+        | Decline | `declined` | Client | Notify freelancer |
+        | Hire (proceed to offer) | `hired` | Client | Triggers offer creation flow |
+        | Archive | `archived` | Client | Remove from active view |
+
+        **Module 5 — Freelancer withdrawal:**
+
+        | Action | `status` value | Who |
+        |---|---|---|
+        | Withdraw | `withdrawn` | Freelancer |
+
+        **Module 4 — Schedule a meeting:**
+        Pass `status: meet` with a `meeting` object to schedule a video/audio call.
+        The meeting link is generated server-side and both parties are notified.
+
+        **Module 4 — Message freelancer:**
+        Pass `status: message` with `initialMessage` to open/return the chat thread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposalStatusRequest'
+            examples:
+              shortlist:
+                summary: Shortlist a proposal
+                value:
+                  status: shortlisted
+              decline:
+                summary: Decline a proposal
+                value:
+                  status: declined
+                  reason: "We've decided to go with a candidate whose skills more closely match our requirements."
+              hire:
+                summary: Hire (proceed to offer)
+                value:
+                  status: hired
+              withdraw:
+                summary: Freelancer withdraws proposal
+                value:
+                  status: withdrawn
+              message:
+                summary: Initiate a chat
+                value:
+                  status: message
+                  initialMessage: "Hi Alex, I reviewed your proposal and would love to learn more about your experience."
+              meet:
+                summary: Schedule a meeting
+                value:
+                  status: meet
+                  meeting:
+                    scheduledAt: "2026-03-10T14:00:00Z"
+                    durationMinutes: 30
+                    agenda: "Discuss project scope and timeline"
+                    meetingType: video
+      responses:
+        '200':
+          description: Proposal status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /proposals:
+    get:
+      tags: [Proposals]
+      summary: List all proposals submitted by the current freelancer
+      operationId: listMyProposals
+      description: Module 5 — Freelancer's personal proposal history.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, archived, all]
+            default: active
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated list of the freelancer's proposals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  INVITATIONS   (Modules 2 & 6)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /jobs/{jobId}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+
+    get:
+      tags: [Invitations]
+      summary: List invitations sent for a job
+      operationId: listJobInvitations
+      description: Module 2 — Returns all freelancers who have been invited to this job.
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated list of invitations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Invitations]
+      summary: Send an invitation to a freelancer for a job
+      operationId: sendInvitation
+      description: |
+        **Module 2 — Primary invitation flow.**
+
+        Client searches for freelancers from the job's "Find Candidates" view,
+        selects one, writes a personal message, and sends the invitation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendInvitationRequest'
+            example:
+              freelancerId: "fl_def456"
+              message: "Hi Alex, I've reviewed your profile and believe your React expertise would be a great fit for our e-commerce project. I'd love for you to apply!"
+      responses:
+        '201':
+          description: Invitation sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Freelancer already invited to this job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /freelancers/{freelancerId}/invite:
+    parameters:
+      - $ref: '#/components/parameters/FreelancerId'
+    post:
+      tags: [Invitations]
+      summary: Invite a freelancer directly from their profile
+      operationId: inviteFromProfile
+      description: |
+        **Module 2 — Alternative invitation flow.**
+
+        Client visits a freelancer's profile page and clicks **Invite**.
+        The client selects which job to associate with the invitation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jobId, message]
+              properties:
+                jobId:
+                  type: string
+                  example: "job_abc123"
+                message:
+                  type: string
+                  minLength: 10
+                  example: "I came across your profile and think you'd be a great fit for my project!"
+      responses:
+        '201':
+          description: Invitation sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /invitations:
+    get:
+      tags: [Invitations]
+      summary: List all invitations received by the current freelancer
+      operationId: listMyInvitations
+      description: Module 6 — Freelancer's incoming invitation notifications.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, accepted, declined, all]
+            default: pending
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: List of invitations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /invitations/{invitationId}/status:
+    parameters:
+      - $ref: '#/components/parameters/InvitationId'
+    patch:
+      tags: [Invitations]
+      summary: Accept or decline an invitation (freelancer)
+      operationId: updateInvitationStatus
+      description: |
+        **Module 6 — Freelancer responds to an invitation.**
+
+        | Action | `status` value | Result |
+        |---|---|---|
+        | Accept Interview | `accepted` | Proposal submitted + messaging inbox created |
+        | Decline Interview | `declined` | Invitation closed; client notified |
+
+        When **accepting**, include the full proposal payload (bid + cover letter).
+        The server simultaneously submits the proposal and creates the messaging inbox —
+        both are returned in the response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationStatusRequest'
+            examples:
+              accept:
+                summary: Accept — submit proposal
+                value:
+                  status: accepted
+                  proposal:
+                    paymentType: hourly
+                    hourlyRate: 50.00
+                    coverLetter: "Thank you for the invitation! I have 6 years of experience with exactly this kind of project and would love to work with you."
+                    duration: 1_to_3_months
+              decline:
+                summary: Decline
+                value:
+                  status: declined
+                  reason: "Thank you for reaching out, but my schedule is fully booked for the next 2 months."
+      responses:
+        '200':
+          description: Invitation status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationStatusResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  OFFERS   (Modules 3 & 7)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /jobs/{jobId}/offers:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+
+    get:
+      tags: [Offers]
+      summary: List all offers created for a job
+      operationId: listJobOffers
+      responses:
+        '200':
+          description: List of offers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Offer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Offers]
+      summary: Create a new offer for a freelancer
+      operationId: createOffer
+      description: |
+        **Module 3 — Client initiates the hiring process.**
+
+        Two entry points:
+        - **Option A** — From proposals list: client selects a proposal and clicks **Hire**.
+          Include `proposalId` to pre-populate offer details.
+        - **Option B** — From freelancer profile: client clicks **Hire** directly.
+
+        Select job type:
+        - **Hourly** — set `hourlyRate` and `weeklyHoursLimit`
+        - **Fixed-Price** — define `milestones` array
+
+        Offer is created in `draft` status.
+        Review costs with `GET /jobs/{jobId}/offers/{offerId}/review`,
+        then send with `PATCH /offers/{offerId}/status`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOfferRequest'
+            examples:
+              hourlyFromProposal:
+                summary: Hourly offer from a proposal
+                value:
+                  freelancerId: "fl_def456"
+                  proposalId: "prop_xyz789"
+                  title: "Senior React Developer for SaaS Dashboard"
+                  description: "Building an analytics dashboard with real-time data."
+                  paymentType: hourly
+                  hourlyRate: 65.00
+                  weeklyHoursLimit: 40
+                  startDate: "2026-03-15"
+              fixedWithMilestones:
+                summary: Fixed-price offer with milestones
+                value:
+                  freelancerId: "fl_def456"
+                  title: "E-commerce Website Development"
+                  description: "Responsive e-commerce platform with Stripe integration."
+                  paymentType: fixed
+                  milestones:
+                    - description: "UI Design & Wireframes"
+                      amount: 1000.00
+                      dueDate: "2026-03-20"
+                    - description: "Core Development"
+                      amount: 2500.00
+                      dueDate: "2026-04-15"
+                    - description: "Testing & Launch"
+                      amount: 500.00
+                      dueDate: "2026-04-30"
+      responses:
+        '201':
+          description: Offer created as draft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /offers/{offerId}:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+
+    get:
+      tags: [Offers]
+      summary: Get offer details
+      operationId: getOfferById
+      description: Module 7 — Freelancer views the full offer including job info, client profile, and payment terms.
+      responses:
+        '200':
+          description: Offer details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Offers]
+      summary: Update offer terms (client, before acceptance)
+      operationId: updateOffer
+      description: |
+        **Module 3 — Client updates a draft offer or an offer the freelancer
+        has requested edits on.**
+        Changes are not visible to the freelancer until the offer is re-sent
+        via `PATCH /offers/{offerId}/status { "status": "sent" }`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOfferRequest'
+      responses:
+        '200':
+          description: Offer updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /offers/{offerId}/review:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    get:
+      tags: [Offers]
+      summary: Get offer review page with full cost breakdown
+      operationId: reviewOffer
+      description: Module 3 — Client reviews fees and total before sending.
+      responses:
+        '200':
+          description: Offer with cost breakdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferReview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /offers/{offerId}/status:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    patch:
+      tags: [Offers]
+      summary: Update offer status (send / accept / decline / request edit / withdraw)
+      operationId: updateOfferStatus
+      description: |
+        Central status-action endpoint for both client and freelancer offer actions:
+
+        **Client actions (Module 3):**
+
+        | Action | `status` | Notes |
+        |---|---|---|
+        | Send offer | `sent` | Must include `termsAccepted: true` |
+        | Withdraw offer | `withdrawn` | Only before freelancer accepts |
+
+        **Freelancer actions (Module 7):**
+
+        | Action | `status` | Result |
+        |---|---|---|
+        | Accept offer | `accepted` | Contract created immediately |
+        | Decline offer | `declined` | Client notified |
+        | Request edit | `edit_requested` | Client notified; can update and re-send |
+
+        **Messaging about an offer:**
+        Include `message` in the body at any time to send a message in the
+        associated conversation thread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferStatusRequest'
+            examples:
+              send:
+                summary: Client sends the offer
+                value:
+                  status: sent
+                  termsAccepted: true
+                  billingMethodId: "bill_method_001"
+              accept:
+                summary: Freelancer accepts
+                value:
+                  status: accepted
+              decline:
+                summary: Freelancer declines
+                value:
+                  status: declined
+                  reason: "The budget does not meet my current rate."
+              requestEdit:
+                summary: Freelancer requests a rate adjustment
+                value:
+                  status: edit_requested
+                  message: "I'd like to discuss adjusting the rate to $55/hr given the project complexity."
+                  suggestedHourlyRate: 55.00
+              withdraw:
+                summary: Client withdraws offer
+                value:
+                  status: withdrawn
+      responses:
+        '200':
+          description: Offer status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferStatusResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Payment required / invalid billing method
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Offer has already been responded to
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /offers:
+    get:
+      tags: [Offers]
+      summary: List all offers received by the current freelancer
+      operationId: listMyOffers
+      description: Module 7 — Freelancer's incoming offer notifications.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, accepted, declined, expired, all]
+            default: pending
+      responses:
+        '200':
+          description: List of offers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Offer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  MESSAGES   (implied in Modules 2, 4, 6, 7)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /messages/conversations:
+    get:
+      tags: [Messages]
+      summary: List all conversations for the authenticated user
+      operationId: listConversations
+      parameters:
+        - name: q
+          in: query
+          description: Search by participant name or message content
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of conversations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Conversation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Messages]
+      summary: Start a new direct conversation
+      operationId: createConversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recipientId]
+              properties:
+                recipientId:
+                  type: string
+                  description: User ID of the recipient
+                initialMessage:
+                  type: string
+                  description: Optional opening message
+      responses:
+        '201':
+          description: Conversation created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /messages/conversations/{conversationId}/messages:
+    parameters:
+      - name: conversationId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Messages]
+      summary: Get messages in a conversation
+      operationId: getConversationMessages
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Message thread
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Messages]
+      summary: Send a message in a conversation
+      operationId: sendMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  example: "Hi, I'd love to discuss your project further."
+                attachments:
+                  type: array
+                  items:
+                    type: string
+                    format: uri
+      responses:
+        '201':
+          description: Message sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /messages/conversations/{conversationId}/meet:
+    parameters:
+      - name: conversationId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [Messages]
+      summary: Schedule a meeting within a conversation
+      operationId: scheduleMeeting
+      description: Module 4 / 6 — Generates a meeting link and notifies both parties.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetingRequest'
+            example:
+              scheduledAt: "2026-03-10T14:00:00Z"
+              durationMinutes: 30
+              agenda: "Discuss project scope and timeline"
+              meetingType: video
+      responses:
+        '201':
+          description: Meeting scheduled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Meeting'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  CONTRACTS   (post-hire — Modules 3 & 7)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /contracts:
+    get:
+      tags: [Contracts]
+      summary: List all contracts for the authenticated user
+      operationId: listContracts
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, completed, paused, cancelled, all]
+            default: active
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated list of contracts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContractListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /contracts/{contractId}:
+    parameters:
+      - $ref: '#/components/parameters/ContractId'
+    get:
+      tags: [Contracts]
+      summary: Get contract details
+      operationId: getContractById
+      responses:
+        '200':
+          description: Contract details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contract'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /contracts/{contractId}/milestones/{milestoneId}/status:
+    parameters:
+      - $ref: '#/components/parameters/ContractId'
+      - name: milestoneId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      tags: [Contracts]
+      summary: Update milestone status (submit / approve / request revision)
+      operationId: updateMilestoneStatus
+      description: |
+        | Transition | `status` | Who |
+        |---|---|---|
+        | Submit work | `submitted` | Freelancer |
+        | Approve & release payment | `approved` | Client |
+        | Request revision | `revision_requested` | Client |
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [submitted, approved, revision_requested]
+                notes:
+                  type: string
+                  description: Delivery notes (submit) or revision instructions (revision_requested)
+            examples:
+              submit:
+                summary: Freelancer submits milestone
+                value:
+                  status: submitted
+                  notes: "UI design complete. All screens uploaded to shared Figma file."
+              approve:
+                summary: Client approves
+                value:
+                  status: approved
+              requestRevision:
+                summary: Client requests revision
+                value:
+                  status: revision_requested
+                  notes: "Please adjust the colour palette to match our brand guidelines."
+      responses:
+        '200':
+          description: Milestone status updated
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  FREELANCERS   (Module 2 — Client searches for candidates)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /freelancers:
+    get:
+      tags: [Freelancers]
+      summary: Search and browse freelancers
+      operationId: searchFreelancers
+      description: Module 2 — Client searches for candidates to invite.
+      parameters:
+        - name: q
+          in: query
+          description: Keyword search (name, title, skills)
+          schema:
+            type: string
+          example: "React developer"
+        - name: skills
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: false
+        - name: available
+          in: query
+          schema:
+            type: boolean
+        - name: verified
+          in: query
+          schema:
+            type: boolean
+        - name: min_rate
+          in: query
+          schema:
+            type: number
+            format: float
+        - name: max_rate
+          in: query
+          schema:
+            type: number
+            format: float
+        - name: job_success_min
+          in: query
+          description: Minimum Job Success Score (0–100)
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Paginated list of freelancers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FreelancerListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /freelancers/{freelancerId}:
+    parameters:
+      - $ref: '#/components/parameters/FreelancerId'
+    get:
+      tags: [Freelancers]
+      summary: Get a freelancer's full profile
+      operationId: getFreelancerProfile
+      responses:
+        '200':
+          description: Full freelancer profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FreelancerProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /freelancers/saved:
+    get:
+      tags: [Freelancers]
+      summary: List freelancers bookmarked by the client
+      operationId: listSavedFreelancers
+      responses:
+        '200':
+          description: List of saved freelancers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FreelancerSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /freelancers/{freelancerId}/save:
+    parameters:
+      - $ref: '#/components/parameters/FreelancerId'
+    post:
+      tags: [Freelancers]
+      summary: Bookmark a freelancer profile
+      operationId: saveFreelancer
+      responses:
+        '200':
+          description: Freelancer bookmarked
+    delete:
+      tags: [Freelancers]
+      summary: Remove a freelancer from bookmarks
+      operationId: unsaveFreelancer
+      responses:
+        '204':
+          description: Bookmark removed
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  CLIENTS   (dashboard)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /clients/{clientId}/dashboard:
+    parameters:
+      - name: clientId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Unique identifier of the client
+    get:
+      tags: [Clients]
+      summary: Get client dashboard statistics
+      operationId: getClientDashboard
+      description: Returns aggregate stats shown on the Client Dashboard — active jobs, spend, active contracts, and average response time.
+      responses:
+        '200':
+          description: Dashboard statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardStats'
+              example:
+                activeJobs: 3
+                totalSpent: 12450.00
+                activeContracts: 5
+                avgResponseTimeHours: 2.5
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  FINANCES   (freelancer earnings, post-contract)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /finances/overview:
+    get:
+      tags: [Finances]
+      summary: Get financial overview
+      operationId: getFinancialOverview
+      description: Available balance, pending payments, and lifetime earnings.
+      responses:
+        '200':
+          description: Financial overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialOverview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /finances/transactions:
+    get:
+      tags: [Finances]
+      summary: Get transaction history
+      operationId: listTransactions
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [all, credit, debit, withdrawal, refund]
+            default: all
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/PageParam'
+      responses:
+        '200':
+          description: Transaction records
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Transaction'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /finances/withdraw:
+    post:
+      tags: [Finances]
+      summary: Initiate an earnings withdrawal
+      operationId: withdrawEarnings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, method]
+              properties:
+                amount:
+                  type: number
+                  format: float
+                  example: 500.00
+                method:
+                  type: string
+                  enum: [bank_transfer, paypal, payoneer, wire_transfer]
+      responses:
+        '200':
+          description: Withdrawal initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WithdrawalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ════════════════════════════════════════════════════════════════════════
+  #  REFERENCE DATA   (Module 1 & 5)
+  # ════════════════════════════════════════════════════════════════════════
+
+  /categories:
+    get:
+      tags: [Reference]
+      summary: List all job categories
+      operationId: listCategories
+      security: []
+      description: Static category list used in job creation (Module 1) and job search (Module 5).
+      responses:
+        '200':
+          description: Array of categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+              example:
+                - id: cat_web_dev
+                  name: Web Development
+                - id: cat_mobile_dev
+                  name: Mobile Development
+                - id: cat_design
+                  name: Design & Creative
+                - id: cat_writing
+                  name: Writing & Content
+                - id: cat_marketing
+                  name: Marketing & Sales
+                - id: cat_data
+                  name: Data Science & Analytics
+                - id: cat_it
+                  name: IT & Networking
+                - id: cat_admin
+                  name: Admin & Support
+                - id: cat_engineering
+                  name: Engineering & Architecture
+
+  /skills/suggestions:
+    get:
+      tags: [Reference]
+      summary: Skill autocomplete suggestions
+      operationId: listSkillSuggestions
+      security: []
+      description: Autocomplete for the skill-tag selector in job creation and search filter.
+      parameters:
+        - name: category
+          in: query
+          description: Filter by job category
+          schema:
+            type: string
+          example: "Web Development"
+        - name: q
+          in: query
+          description: Partial skill name
+          schema:
+            type: string
+          example: "Reac"
+      responses:
+        '200':
+          description: Matched skill strings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+              example:
+                - React
+                - React Native
+                - Node.js
+                - TypeScript
+                - Python
+                - Figma
+                - "UI/UX Design"
+                - AWS
+                - Docker
+                - MongoDB
+
+# ─────────────────────────────────────────────────────────────────────────
+#  COMPONENTS
+# ─────────────────────────────────────────────────────────────────────────
+components:
+
+  # ── Security ─────────────────────────────────────────────────────────────
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "JWT obtained from POST /auth/login. Set as Authorization: Bearer <token>."
+
+  # ── Reusable Parameters ──────────────────────────────────────────────────
+  parameters:
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Unique identifier of the job post
+      example: "job_abc123"
+
+    ProposalId:
+      name: proposalId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Unique identifier of the proposal
+      example: "prop_xyz789"
+
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Unique identifier of the invitation
+      example: "inv_54321"
+
+    OfferId:
+      name: offerId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Unique identifier of the offer
+      example: "offer_11111"
+
+    ContractId:
+      name: contractId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Unique identifier of the contract
+      example: "contract_99999"
+
+    FreelancerId:
+      name: freelancerId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Unique identifier of the freelancer
+      example: "fl_def456"
+
+    PageParam:
+      name: page
+      in: query
+      description: Page number (1-based)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+
+    LimitParam:
+      name: limit
+      in: query
+      description: Results per page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  # ── Reusable Responses ───────────────────────────────────────────────────
+  responses:
+    BadRequest:
+      description: Invalid request parameters or body
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: BAD_REQUEST
+            message: "Invalid value for 'hourlyRate'. Must be a positive number."
+
+    Unauthorized:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: UNAUTHORIZED
+            message: "Authentication token is missing or has expired."
+
+    Forbidden:
+      description: Authenticated but not permitted for this action
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: FORBIDDEN
+            message: "You do not have permission to access this resource."
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: NOT_FOUND
+            message: "The requested resource was not found."
+
+    Conflict:
+      description: Duplicate resource
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: CONFLICT
+            message: "A user with this email address already exists."
+
+    UnprocessableEntity:
+      description: Validation failure
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+          example:
+            error: VALIDATION_ERROR
+            message: "One or more fields are invalid."
+            details:
+              - field: title
+                issue: "Title must be between 5 and 200 characters."
+              - field: budgetMin
+                issue: "Budget minimum must be a positive number."
+
+  # ── Schemas ───────────────────────────────────────────────────────────────
+  schemas:
+
+    # ── Auth ──────────────────────────────────────────────────────────────
+
+    RegisterRequest:
+      type: object
+      required: [email, password, firstName, lastName, role]
+      properties:
+        email:
+          type: string
+          format: email
+          example: jane.doe@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          example: "S3cur3P@ss!"
+        firstName:
+          type: string
+          example: Jane
+        lastName:
+          type: string
+          example: Doe
+        role:
+          type: string
+          enum: [client, freelancer]
+          example: client
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: jane.doe@example.com
+        password:
+          type: string
+          format: password
+          example: "S3cur3P@ss!"
+
+    AuthResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          description: Short-lived JWT (15 min)
+        refreshToken:
+          type: string
+          description: Long-lived refresh token (7 days)
+        expiresIn:
+          type: integer
+          description: Access token TTL in seconds
+          example: 900
+        user:
+          $ref: '#/components/schemas/UserSummary'
+
+    UserSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          example: user_abc123
+        email:
+          type: string
+          format: email
+        firstName:
+          type: string
+          example: Jane
+        lastName:
+          type: string
+          example: Doe
+        role:
+          type: string
+          enum: [client, freelancer]
+        avatarUrl:
+          type: string
+          format: uri
+          nullable: true
+
+    # ── Job ───────────────────────────────────────────────────────────────
+
+    Job:
+      type: object
+      properties:
+        id:
+          type: string
+          example: job_abc123
+          readOnly: true
+        clientId:
+          type: string
+          example: user_xyz789
+          readOnly: true
+        title:
+          type: string
+          example: "Build a responsive e-commerce website"
+        status:
+          type: string
+          enum: [draft, active, closed, paused]
+          readOnly: true
+        featured:
+          type: boolean
+          description: Boosted/featured listing
+          default: false
+        creationMethod:
+          type: string
+          enum: [ai, manual]
+          description: How the job was created
+        visibility:
+          type: string
+          enum: [regular, featured]
+          description: Listing visibility level
+          default: regular
+        category:
+          type: string
+          example: "Web Development"
+        description:
+          type: string
+          example: "We need a React developer to build a fully responsive e-commerce platform..."
+        skills:
+          type: array
+          items:
+            type: string
+          example: ["React", "Node.js", "TypeScript"]
+        experienceLevel:
+          type: string
+          enum: [entry, intermediate, expert]
+          example: intermediate
+        projectScope:
+          type: string
+          enum: [small, medium, large]
+          description: "small = <1 month | medium = 1-3 months | large = 3+ months"
+        budgetType:
+          type: string
+          enum: [fixed, hourly]
+        budgetMin:
+          type: number
+          format: float
+          nullable: true
+          description: Fixed-price minimum (USD)
+          example: 3000.00
+        budgetMax:
+          type: number
+          format: float
+          nullable: true
+          description: Fixed-price maximum (USD)
+          example: 5000.00
+        hourlyRateMin:
+          type: number
+          format: float
+          nullable: true
+          description: Minimum hourly rate (USD)
+          example: 50.00
+        hourlyRateMax:
+          type: number
+          format: float
+          nullable: true
+          description: Maximum hourly rate (USD)
+          example: 80.00
+        duration:
+          type: string
+          enum:
+            - "Less than 1 week"
+            - "1-2 weeks"
+            - "2-4 weeks"
+            - "1-3 months"
+            - "3-6 months"
+            - "More than 6 months"
+          example: "1-3 months"
+        additionalQuestions:
+          type: array
+          description: Screening questions for applicants
+          items:
+            type: object
+            properties:
+              questionId:
+                type: string
+              question:
+                type: string
+        isSaved:
+          type: boolean
+          description: Whether the current freelancer has saved this job
+          default: false
+          readOnly: true
+        proposalsCount:
+          type: string
+          description: Human-readable proposal count range
+          example: "15 to 20"
+          readOnly: true
+        interviewingCount:
+          type: integer
+          readOnly: true
+        invitesSent:
+          type: integer
+          readOnly: true
+        client:
+          $ref: '#/components/schemas/ClientProfile'
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    JobCreateRequest:
+      type: object
+      required: [creationMethod, visibility]
+      description: |
+        For `creationMethod: manual`, also provide title, category, description,
+        skills, experienceLevel, budgetType, and duration.
+        For `creationMethod: ai`, provide only `aiPrompt`; all other fields are
+        auto-generated by the server.
+      properties:
+        creationMethod:
+          type: string
+          enum: [ai, manual]
+          example: manual
+        visibility:
+          type: string
+          enum: [regular, featured]
+          default: regular
+          example: regular
+        aiPrompt:
+          type: string
+          description: Short project description for AI-assisted creation (ai mode only)
+          minLength: 20
+          example: "I need a mobile app for food delivery with real-time GPS tracking and Stripe payments."
+        title:
+          type: string
+          minLength: 5
+          maxLength: 200
+          example: "Build a responsive e-commerce website"
+        category:
+          type: string
+          example: "Web Development"
+        description:
+          type: string
+          minLength: 50
+          example: "We need a React developer to build a fully responsive e-commerce platform..."
+        skills:
+          type: array
+          items:
+            type: string
+          minItems: 1
+          example: ["React", "Node.js", "TypeScript"]
+        experienceLevel:
+          type: string
+          enum: [entry, intermediate, expert]
+          example: intermediate
+        projectScope:
+          type: string
+          enum: [small, medium, large]
+          example: medium
+        budgetType:
+          type: string
+          enum: [fixed, hourly]
+          example: fixed
+        budgetMin:
+          type: number
+          format: float
+          nullable: true
+          description: Required when budgetType is `fixed`
+          example: 3000.00
+        budgetMax:
+          type: number
+          format: float
+          nullable: true
+          description: Required when budgetType is `fixed`
+          example: 5000.00
+        hourlyRateMin:
+          type: number
+          format: float
+          nullable: true
+          description: Required when budgetType is `hourly`
+          example: 50.00
+        hourlyRateMax:
+          type: number
+          format: float
+          nullable: true
+          description: Required when budgetType is `hourly`
+          example: 80.00
+        duration:
+          type: string
+          enum:
+            - "Less than 1 week"
+            - "1-2 weeks"
+            - "2-4 weeks"
+            - "1-3 months"
+            - "3-6 months"
+            - "More than 6 months"
+          example: "1-3 months"
+        additionalQuestions:
+          type: array
+          description: Optional screening questions for applicants
+          items:
+            type: object
+            properties:
+              question:
+                type: string
+                example: "Describe your experience with Stripe API integration."
+
+    JobUpdateRequest:
+      type: object
+      description: All fields optional — send only those being updated in the current step.
+      properties:
+        title:
+          type: string
+          minLength: 5
+          maxLength: 200
+        category:
+          type: string
+        description:
+          type: string
+          minLength: 50
+        skills:
+          type: array
+          items:
+            type: string
+        experienceLevel:
+          type: string
+          enum: [entry, intermediate, expert]
+        projectScope:
+          type: string
+          enum: [small, medium, large]
+        budgetType:
+          type: string
+          enum: [fixed, hourly]
+        budgetMin:
+          type: number
+          format: float
+          nullable: true
+        budgetMax:
+          type: number
+          format: float
+          nullable: true
+        hourlyRateMin:
+          type: number
+          format: float
+          nullable: true
+        hourlyRateMax:
+          type: number
+          format: float
+          nullable: true
+        duration:
+          type: string
+          enum:
+            - "Less than 1 week"
+            - "1-2 weeks"
+            - "2-4 weeks"
+            - "1-3 months"
+            - "3-6 months"
+            - "More than 6 months"
+
+    JobStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [draft, active, closed, paused]
+          description: Target lifecycle state
+        featured:
+          type: boolean
+          description: Set to true when publishing as featured
+          default: false
+        billingMethodId:
+          type: string
+          description: Required when featured is true
+          example: "bill_method_001"
+
+    JobListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Job'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Proposal ──────────────────────────────────────────────────────────
+
+    Milestone:
+      type: object
+      required: [description, amount]
+      properties:
+        id:
+          type: string
+          readOnly: true
+          example: ms_001
+        description:
+          type: string
+          example: "Initial UI Design & Wireframes"
+        dueDate:
+          type: string
+          format: date
+          nullable: true
+          example: "2026-03-20"
+        amount:
+          type: number
+          format: float
+          example: 800.00
+        status:
+          type: string
+          enum: [pending, in_progress, submitted, approved, paid, revision_requested]
+          readOnly: true
+          example: pending
+
+    ProposalRequest:
+      type: object
+      required: [paymentType, coverLetter]
+      properties:
+        paymentType:
+          type: string
+          enum: [hourly, milestone]
+        hourlyRate:
+          type: number
+          format: float
+          description: Required when paymentType is `hourly`
+          example: 45.00
+        rateIncreaseSchedule:
+          type: string
+          enum: [weekly, bi_weekly, monthly, quarterly, bi_annually, annually]
+          description: Optional scheduled rate increase (hourly only)
+        milestones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Milestone'
+          description: Required when paymentType is `milestone`
+        coverLetter:
+          type: string
+          example: "I'm a full-stack developer with 7 years of React expertise..."
+        duration:
+          type: string
+          enum: [lt_1_month, 1_to_3_months, 3_to_6_months, gt_6_months]
+        attachments:
+          type: array
+          items:
+            type: string
+            format: uri
+          description: Optional supporting file attachment URLs
+        additionalAnswers:
+          type: array
+          description: Answers to client's screening questions
+          items:
+            type: object
+            properties:
+              questionId:
+                type: string
+              answer:
+                type: string
+
+    Proposal:
+      allOf:
+        - $ref: '#/components/schemas/ProposalRequest'
+        - type: object
+          properties:
+            id:
+              type: string
+              example: prop_xyz789
+              readOnly: true
+            jobId:
+              type: string
+              example: job_abc123
+              readOnly: true
+            freelancerId:
+              type: string
+              readOnly: true
+            freelancer:
+              $ref: '#/components/schemas/FreelancerSummary'
+            status:
+              type: string
+              enum: [pending, shortlisted, archived, hired, withdrawn, declined, message, meet]
+              readOnly: true
+            connectsUsed:
+              type: integer
+              description: Connects spent on this proposal
+              example: 6
+              readOnly: true
+            serviceFee:
+              type: number
+              format: float
+              description: Platform service fee
+              example: 4.50
+              readOnly: true
+            youReceive:
+              type: number
+              format: float
+              description: Net amount after service fee
+              example: 40.50
+              readOnly: true
+            submittedAt:
+              type: string
+              format: date-time
+              readOnly: true
+            updatedAt:
+              type: string
+              format: date-time
+              readOnly: true
+
+    ProposalStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [shortlisted, declined, hired, archived, withdrawn, message, meet]
+        reason:
+          type: string
+          description: Required when status is `declined`
+          example: "We've decided to go with another candidate."
+        initialMessage:
+          type: string
+          description: Opening message (when status is `message`)
+        meeting:
+          $ref: '#/components/schemas/MeetingRequest'
+
+    ProposalListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Proposal'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Invitation ────────────────────────────────────────────────────────
+
+    Invitation:
+      type: object
+      properties:
+        id:
+          type: string
+          example: inv_54321
+        jobId:
+          type: string
+        jobTitle:
+          type: string
+          example: "Senior React Developer for SaaS Dashboard"
+        category:
+          type: string
+          example: "Web Development"
+        description:
+          type: string
+        experienceLevel:
+          type: string
+          enum: [entry, intermediate, expert]
+        jobType:
+          type: string
+          enum: [hourly, fixed]
+        hourlyRate:
+          type: object
+          nullable: true
+          properties:
+            min:
+              type: number
+              format: float
+            max:
+              type: number
+              format: float
+        duration:
+          type: string
+          example: "1 to 3 months"
+        skills:
+          type: array
+          items:
+            type: string
+        message:
+          type: string
+          description: Client's personal invitation message
+        client:
+          $ref: '#/components/schemas/ClientProfile'
+        connectsRequired:
+          type: integer
+          description: Connects required (0 for invitations)
+          example: 0
+        status:
+          type: string
+          enum: [sent, pending, accepted, declined]
+        invitedAt:
+          type: string
+          format: date-time
+
+    SendInvitationRequest:
+      type: object
+      required: [freelancerId, message]
+      properties:
+        freelancerId:
+          type: string
+          example: "fl_def456"
+        message:
+          type: string
+          minLength: 10
+          example: "Hi Alex, I've reviewed your profile and believe your React expertise is a great fit!"
+
+    InvitationStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [accepted, declined]
+        reason:
+          type: string
+          description: Required when status is `declined`
+        proposal:
+          description: Required when status is `accepted` — the proposal to submit
+          $ref: '#/components/schemas/ProposalRequest'
+
+    InvitationStatusResponse:
+      type: object
+      description: Returned when a freelancer accepts or declines an invitation.
+      properties:
+        invitation:
+          $ref: '#/components/schemas/Invitation'
+        proposal:
+          description: The newly submitted proposal (only present when status is `accepted`)
+          nullable: true
+          $ref: '#/components/schemas/Proposal'
+        conversation:
+          description: Messaging inbox auto-created on acceptance (only present when status is `accepted`)
+          nullable: true
+          $ref: '#/components/schemas/Conversation'
+
+    InvitationListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Offer ─────────────────────────────────────────────────────────────
+
+    Offer:
+      type: object
+      properties:
+        id:
+          type: string
+          example: offer_11111
+          readOnly: true
+        jobId:
+          type: string
+          example: job_abc123
+        proposalId:
+          type: string
+          nullable: true
+          description: Proposal this offer originated from, if any
+        title:
+          type: string
+          example: "Senior React Developer for SaaS Dashboard"
+        description:
+          type: string
+        freelancer:
+          $ref: '#/components/schemas/FreelancerSummary'
+        client:
+          $ref: '#/components/schemas/ClientProfile'
+        paymentType:
+          type: string
+          enum: [hourly, fixed]
+        hourlyRate:
+          type: number
+          format: float
+          nullable: true
+          example: 65.00
+        weeklyHoursLimit:
+          type: integer
+          nullable: true
+          example: 40
+        projectAmount:
+          type: number
+          format: float
+          nullable: true
+          description: Total fixed price (USD)
+          example: 4000.00
+        milestones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Milestone'
+        duration:
+          type: string
+          example: "1-3 months"
+        startDate:
+          type: string
+          format: date
+          nullable: true
+        attachments:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              size:
+                type: string
+              url:
+                type: string
+                format: uri
+        status:
+          type: string
+          enum: [draft, sent, accepted, declined, withdrawn, expired, edit_requested]
+          readOnly: true
+        sentAt:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    CreateOfferRequest:
+      type: object
+      required: [freelancerId, title, paymentType]
+      properties:
+        freelancerId:
+          type: string
+          example: fl_def456
+        proposalId:
+          type: string
+          nullable: true
+          description: Pre-populate from an existing proposal
+        title:
+          type: string
+          example: "Senior React Developer for SaaS Dashboard"
+        description:
+          type: string
+        paymentType:
+          type: string
+          enum: [hourly, fixed]
+        hourlyRate:
+          type: number
+          format: float
+          nullable: true
+          description: Required when paymentType is `hourly`
+          example: 65.00
+        weeklyHoursLimit:
+          type: integer
+          nullable: true
+          description: Weekly hours limit (hourly contracts)
+          example: 40
+        milestones:
+          type: array
+          items:
+            type: object
+            properties:
+              description:
+                type: string
+              amount:
+                type: number
+                format: float
+              dueDate:
+                type: string
+                format: date
+                nullable: true
+          description: Required when paymentType is `fixed`
+        startDate:
+          type: string
+          format: date
+          nullable: true
+
+    OfferReview:
+      type: object
+      description: Offer preview with full cost breakdown for the client to review before sending.
+      properties:
+        offer:
+          $ref: '#/components/schemas/Offer'
+        costBreakdown:
+          type: object
+          properties:
+            subtotal:
+              type: number
+              format: float
+              example: 4000.00
+            marketplaceFee:
+              type: number
+              format: float
+              description: Platform service fee
+              example: 200.00
+            initiationFee:
+              type: number
+              format: float
+              example: 9.99
+            estimatedTaxes:
+              type: number
+              format: float
+              example: 0.00
+            estimatedTotal:
+              type: number
+              format: float
+              example: 4209.99
+
+    OfferStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [sent, accepted, declined, withdrawn, edit_requested]
+        termsAccepted:
+          type: boolean
+          description: Required when status is `sent`
+          example: true
+        billingMethodId:
+          type: string
+          description: Required for fixed-price offers when status is `sent`
+          example: "bill_method_001"
+        reason:
+          type: string
+          description: Reason for declining or withdrawing
+        message:
+          type: string
+          description: Message to send in the offer's conversation thread
+        suggestedHourlyRate:
+          type: number
+          format: float
+          description: Freelancer's suggested rate when requesting an edit
+          example: 55.00
+        suggestedWeeklyHours:
+          type: integer
+          description: Freelancer's suggested weekly limit when requesting an edit
+          example: 30
+
+    OfferStatusResponse:
+      type: object
+      description: Returned after an offer status update.
+      properties:
+        offer:
+          $ref: '#/components/schemas/Offer'
+        contract:
+          description: Newly created contract (only present when status is `accepted`)
+          nullable: true
+          $ref: '#/components/schemas/Contract'
+        message:
+          description: Sent message (only present when a `message` was included)
+          nullable: true
+          $ref: '#/components/schemas/Message'
+
+    # ── Freelancer Profile ────────────────────────────────────────────────
+
+    FreelancerSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          example: fl_def456
+        firstName:
+          type: string
+          example: Alex
+        lastName:
+          type: string
+          example: K.
+        country:
+          type: string
+          example: Pakistan
+        avatarUrl:
+          type: string
+          format: uri
+          nullable: true
+        title:
+          type: string
+          example: "Senior React Developer | Full Stack"
+        hourlyRate:
+          type: number
+          format: float
+          example: 45.00
+        jobSuccessScore:
+          type: integer
+          description: Job success % (0–100)
+          example: 97
+        jobsCompleted:
+          type: integer
+          example: 156
+        totalEarned:
+          type: string
+          example: "$50K+"
+        available:
+          type: boolean
+        boosted:
+          type: boolean
+          description: Profile is currently boosted
+        verified:
+          type: boolean
+          description: Identity-verified
+        skills:
+          type: array
+          items:
+            type: string
+          example: ["React", "TypeScript", "Node.js"]
+
+    FreelancerProfile:
+      allOf:
+        - $ref: '#/components/schemas/FreelancerSummary'
+        - type: object
+          properties:
+            overview:
+              type: string
+              description: Profile bio / professional summary
+            experienceLevel:
+              type: string
+              enum: [entry, intermediate, expert]
+            location:
+              type: string
+              example: "Dhaka, Bangladesh"
+            availability:
+              type: string
+              enum: [available, not_available, busy]
+            memberSince:
+              type: string
+              format: date
+            totalJobs:
+              type: integer
+            portfolioCount:
+              type: integer
+            connects:
+              type: integer
+              description: Current Connects balance
+
+    FreelancerListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FreelancerSummary'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Client Profile ────────────────────────────────────────────────────
+
+    ClientProfile:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          example: TechCorp Inc.
+        location:
+          type: string
+          example: United States
+        paymentVerified:
+          type: boolean
+        rating:
+          type: number
+          format: float
+          example: 4.89
+        reviewCount:
+          type: integer
+          example: 127
+        jobsPosted:
+          type: integer
+          example: 120
+        hireRate:
+          type: number
+          format: float
+          description: Percentage of posts that resulted in a hire
+          example: 95.0
+        totalSpent:
+          type: string
+          example: "$150K+"
+        memberSince:
+          type: string
+          format: date
+          example: "2019-03-01"
+
+    DashboardStats:
+      type: object
+      properties:
+        activeJobs:
+          type: integer
+          example: 3
+        totalSpent:
+          type: number
+          format: float
+          example: 12450.00
+        activeContracts:
+          type: integer
+          example: 5
+        avgResponseTimeHours:
+          type: number
+          format: float
+          example: 2.5
+
+    # ── Contract ──────────────────────────────────────────────────────────
+
+    Contract:
+      type: object
+      properties:
+        id:
+          type: string
+          example: contract_99999
+        jobId:
+          type: string
+        jobTitle:
+          type: string
+          example: "Senior React Developer for SaaS Dashboard"
+        offerId:
+          type: string
+        client:
+          $ref: '#/components/schemas/ClientProfile'
+        freelancer:
+          $ref: '#/components/schemas/FreelancerSummary'
+        paymentType:
+          type: string
+          enum: [hourly, fixed]
+        hourlyRate:
+          type: number
+          format: float
+          nullable: true
+        weeklyHoursLimit:
+          type: integer
+          nullable: true
+        totalEarned:
+          type: number
+          format: float
+        milestones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Milestone'
+        status:
+          type: string
+          enum: [active, paused, completed, cancelled]
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    ContractListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contract'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Messages ──────────────────────────────────────────────────────────
+
+    Conversation:
+      type: object
+      properties:
+        id:
+          type: string
+          example: conv_mno678
+        participant:
+          $ref: '#/components/schemas/UserSummary'
+        relatedJobId:
+          type: string
+          nullable: true
+        lastMessage:
+          type: string
+          example: "Yes, I can start next week!"
+        unreadCount:
+          type: integer
+          example: 2
+        online:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+        conversationId:
+          type: string
+        sender:
+          $ref: '#/components/schemas/UserSummary'
+        content:
+          type: string
+        attachments:
+          type: array
+          items:
+            type: string
+            format: uri
+        createdAt:
+          type: string
+          format: date-time
+
+    MessageListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ── Meetings ──────────────────────────────────────────────────────────
+
+    MeetingRequest:
+      type: object
+      required: [scheduledAt, durationMinutes]
+      properties:
+        scheduledAt:
+          type: string
+          format: date-time
+          example: "2026-03-10T14:00:00Z"
+        durationMinutes:
+          type: integer
+          enum: [15, 30, 45, 60, 90]
+          example: 30
+        agenda:
+          type: string
+          example: "Discuss project scope, timeline, and technical approach"
+        meetingType:
+          type: string
+          enum: [video, audio]
+          default: video
+
+    Meeting:
+      type: object
+      properties:
+        id:
+          type: string
+        scheduledAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+        agenda:
+          type: string
+        meetingType:
+          type: string
+          enum: [video, audio]
+        meetingLink:
+          type: string
+          format: uri
+          description: Generated meeting/call link
+          example: "https://meet.freelancehub.io/room/abc123xyz"
+        status:
+          type: string
+          enum: [scheduled, completed, cancelled]
+
+    # ── Finances ──────────────────────────────────────────────────────────
+
+    FinancialOverview:
+      type: object
+      properties:
+        availableBalance:
+          type: number
+          format: float
+          example: 1250.00
+        pendingBalance:
+          type: number
+          format: float
+          example: 300.00
+        lifetimeEarnings:
+          type: number
+          format: float
+          example: 22400.00
+        currency:
+          type: string
+          example: USD
+
+    Transaction:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [credit, debit, withdrawal, refund]
+        amount:
+          type: number
+          format: float
+        description:
+          type: string
+          example: "Milestone payment — Initial UI Design"
+        date:
+          type: string
+          format: date-time
+        balanceAfter:
+          type: number
+          format: float
+
+    WithdrawalResponse:
+      type: object
+      properties:
+        withdrawalId:
+          type: string
+        amount:
+          type: number
+          format: float
+        method:
+          type: string
+        estimatedArrival:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [initiated, processing, completed, failed]
+
+    # ── Reference ─────────────────────────────────────────────────────────
+
+    Category:
+      type: object
+      properties:
+        id:
+          type: string
+          example: cat_web_dev
+        name:
+          type: string
+          example: Web Development
+
+    # ── Shared ────────────────────────────────────────────────────────────
+
+    PaginationMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 124
+        totalPages:
+          type: integer
+          example: 7
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: NOT_FOUND
+        message:
+          type: string
+          example: The requested resource was not found.
+
+    ValidationErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: VALIDATION_ERROR
+        message:
+          type: string
+          example: One or more fields are invalid.
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+                example: title
+              issue:
+                type: string
+                example: Title must be between 5 and 200 characters.
